@@ -579,7 +579,14 @@ final class Store {
         let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         var s: [String: Any] = (raw[key] as? [String: Any]) ?? existing ?? [:]
         s["domain"] = s["domain"] as? String ?? domain
-        s["loginUrl"] = s["loginUrl"] as? String ?? u.absoluteString
+        // L'adresse validée dans la fenêtre remplace l'ancienne (page de connexion déplacée), tant qu'elle
+        // reste sur le domaine déjà réglé du site : un réenregistrement ne doit jamais déplacer un site
+        // vers un autre domaine. Sinon on garde l'adresse existante.
+        let keptDomain = (s["domain"] as? String ?? domain).lowercased()
+        let newHost = host.lowercased()
+        if s["loginUrl"] as? String == nil || newHost == keptDomain || newHost.hasSuffix("." + keptDomain) {
+            s["loginUrl"] = u.absoluteString
+        }
         s["policy"] = s["policy"] as? String ?? "ask"
         if !note.isEmpty { s["note"] = note }
         // Mode de connexion : fournisseur (+ compte) ou mot de passe. Repasser en mot de passe efface le fournisseur.

@@ -798,6 +798,21 @@ async function doWaitCode(site, { timeoutSec = 180, caller = "mcp" }) {
  * @param {string} [o.account] adresse e-mail du compte à choisir chez le fournisseur (facultatif)
  * @param {object} [o.ui]     surcharge des dialogues pour les tests : { confirm, text }
  */
+/**
+ * Adresse de connexion à garder quand un site est (ré)enregistré : la nouvelle adresse remplace l'ancienne
+ * (page de connexion déplacée) si elle reste sur le domaine déjà réglé du site ; sinon l'ancienne est gardée.
+ * Un réenregistrement ne déplace jamais un site vers un autre domaine.
+ */
+export function replacedLoginUrl(existing, url) {
+  if (!existing?.loginUrl) return url;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    const kept = String(existing.domain || "").toLowerCase();
+    if (kept && (host === kept || host.endsWith("." + kept))) return url;
+  } catch {}
+  return existing.loginUrl;
+}
+
 export async function requestSite({ site: siteName, url, reason = "", note, caller = "mcp", replace = false, extraDomains, authProvider, account, ui } = {}) {
   const key = normalizeName(siteName || "");
   const base = { site: key || undefined, action: "request_site", caller };
@@ -857,7 +872,7 @@ export async function requestSite({ site: siteName, url, reason = "", note, call
       return { ok: false, refused: true, message: "L'utilisateur n'a pas souhaité enregistrer ce site maintenant." };
     }
     sites[key] = {
-      domain: existing?.domain || domain, loginUrl: existing?.loginUrl || url, policy: existing?.policy || "ask",
+      domain: existing?.domain || domain, loginUrl: replacedLoginUrl(existing, url), policy: existing?.policy || "ask",
       authProvider: provider, ...(acct ? { account: acct } : existing?.account ? { account: existing.account } : {}),
       extraDomains: validExtraDomains.length ? validExtraDomains : existing?.extraDomains,
       note: note || existing?.note, selectors: existing?.selectors || {},
@@ -906,7 +921,7 @@ export async function requestSite({ site: siteName, url, reason = "", note, call
   }
   // En cas de réenregistrement, on garde le domaine déjà réglé (parfois élargi à la main, ex. edf.fr).
   sites[key] = {
-    domain: existing?.domain || domain, loginUrl: existing?.loginUrl || url, policy: existing?.policy || "ask",
+    domain: existing?.domain || domain, loginUrl: replacedLoginUrl(existing, url), policy: existing?.policy || "ask",
     extraDomains: validExtraDomains.length ? validExtraDomains : existing?.extraDomains,
     note: note || existing?.note, selectors: existing?.selectors || {},
     createdAt: existing?.createdAt || new Date().toISOString(), lastUsed: existing?.lastUsed,

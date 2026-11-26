@@ -735,7 +735,7 @@ export async function looksSignedIn(page, site) {
     if (hereHash && hereHash !== fromHash) return true;
     const here = norm(now.pathname);
     // Une page de connexion, d'erreur ou de déconnexion ne prouve jamais rien.
-    if (/log-?in|log-?out|sign-?in|sign-?up|auth|connexion|deconnexion|erreur|error|404|not-?found/i.test(here)) return false;
+    if (NOT_PROBE_PATH_RE.test(here)) return false;
     // Hôte qui n'existe que pour les personnes connectées (dashboard.render.com, manager.ovhcloud.com) :
     // y arriver sans formulaire de connexion, c'est y être connecté — même à la racine.
     if (/^(dashboard|dash|app|admin|manager|manage|my|mon|portal|portail|console|espace|account|compte|client)\./i.test(now.hostname)) return true;
@@ -809,7 +809,7 @@ async function locate(page, site, custom, fallbacks) {
 /** L'adresse ou le titre annoncent-ils une page de connexion ? Sert à accepter un simple champ texte
  *  (sans nom ni identifiant HTML) quand le site redirige vers son propre service d'identité : Apple envoie
  *  reportaproblem.apple.com sur idmsa.apple.com/IDMSWebAuth/signin, dont le champ n'a ni name ni id. */
-const LOGIN_PAGE_RE = /log-?in|sign-?in|signin|connexion|se-connecter|identifi|authent|\bauth\b|idms|\bsso\b|\bidp\b/i;
+const LOGIN_PAGE_RE = /\blog-?on\b|log-?in|sign-?in|signin|connexion|se-connecter|identifi|authent|\bauth\b|idms|\bsso\b|\bidp\b/i;
 async function looksLikeLoginPage(page) {
   try {
     const u = new URL(page.url());
@@ -1324,9 +1324,25 @@ async function frameOf(loc, page) {
 
 // --- Sonde de session --------------------------------------------------------------------------------------
 // Même regex que looksSignedIn : une adresse de connexion/déconnexion/erreur n'est jamais une cible de sonde.
-const NOT_PROBE_PATH_RE = /log-?in|log-?out|sign-?in|sign-?up|auth|connexion|deconnexion|erreur|error|404|not-?found/i;
+// `logon`/`logoff` bornés : « /Account/Logon » d'Expedia passait pour une page interne (26/11/2026), la sonde
+// disait « vivante » devant la page de connexion et plus rien ne se reconnectait.
+const NOT_PROBE_PATH_RE = /log-?in|log-?out|\blog-?(on|off)\b|sign-?in|sign-?up|auth|connexion|deconnexion|erreur|error|404|not-?found/i;
+/** Réglages de sonde livrés avec le code, par domaine ; `site.session` les remplace champ par champ.
+ *  Expedia Partner Central garde deux sessions : les écrans récents restent ouverts quand l'ancienne
+ *  application est déjà fermée — seule une page ancienne dit la vérité (constaté le 26/11/2026). */
+const SESSION_DEFAULTS = Object.freeze({
+  "expediapartnercentral.com": {
+    probeUrl: "https://apps.expediapartnercentral.com/lodging/bookings",
+    deadUrlRe: "/Account/Logon|accounts\\.expediagroup\\.com/.*(log-?in|sign-?in)",
+  },
+});
+export function sessionSettings(site) {
+  const domain = String(site?.domain || "").toLowerCase();
+  const key = Object.keys(SESSION_DEFAULTS).find(d => domain === d || domain.endsWith("." + d));
+  return { ...(key ? SESSION_DEFAULTS[key] : {}), ...(site?.session || {}) };
+}
 const deadUrlMatches = (site, url) => {
-  const re = site?.session?.deadUrlRe;
+  const re = sessionSettings(site).deadUrlRe;
   if (!re) return false;
   try { return new RegExp(re, "i").test(url); } catch { return String(url).includes(re); }
 };
@@ -1343,7 +1359,7 @@ const deadUrlMatches = (site, url) => {
  * Renvoie { state, page, url (publique), reason, aliveSel (true si c'est le sélecteur qui a tranché) }.
  */
 export async function probeSession(browser, site, { onEvent = () => {} } = {}) {
-  const session = site?.session || {};
+  const session = sessionSettings(site);
   const loginUrl = site.loginUrl || `https://${site.domain}/`;
   let page = await claimSiteTab(browser, site, { onEvent });
   const finish = (state, reason, extra = {}) => {

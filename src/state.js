@@ -13,6 +13,9 @@ export const STATE_FILE = path.join(STATE_DIR, "sessions.json");
 /** Sites qui bannissent vite un robot : un seul essai bloquant par jour, sauf réglage explicite du site. */
 export const ONE_ATTEMPT_DOMAINS = Object.freeze(["booking.com", "beds24.com", "expediapartnercentral.com", "expediagroup.com"]);
 const DEFAULT_ATTEMPTS = 2;
+/** « Pas d'étape mot de passe » n'envoie aucun mot de passe et vient souvent d'une page lente ou d'une session
+ *  ouverte dès l'identifiant : un seul ne ferme plus le site jusqu'au lendemain, le troisième du jour oui. */
+export const NO_PASSWORD_STEP_ATTEMPTS = 3;
 const MAX_FAILURES = 20;
 /** Échecs qui ne disent rien de la session du site (Sésame, Chrome, Trousseau, politique) : l'état reste tel quel. */
 export const NO_SESSION_INFO_CODES = Object.freeze([
@@ -180,7 +183,8 @@ export function recordOutcome(key, result, site) {
     if (BLOCKING_CODES.includes(code) && !passive) {
       cur.failures = [...cur.failures, { ts: now, code }].slice(-MAX_FAILURES);
       const limit = attemptsPerDay(site || (() => { try { return loadSites()[key]; } catch { return undefined; } })());
-      if (!lockDisabled() && attemptsToday(key, cur.failures) >= limit) {
+      const needed = code === "fail.no_password_step" ? Math.max(limit, NO_PASSWORD_STEP_ATTEMPTS) : limit;
+      if (!lockDisabled() && attemptsToday(key, cur.failures) >= needed) {
         cur.lockedUntil = nextMorning().toISOString();
         cur.lockReason = code;
       }

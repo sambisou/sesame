@@ -495,7 +495,7 @@ function matchesHints(m, hintsFolded) {
 // Extraction du code.
 // ---------------------------------------------------------------------------
 
-const EXPLICIT_RE = /is\s+your\s+(?:\w+\s+)?code|this\s+code\s+(?:can|will|is|expires)|your\s+(?:unique|one[- ]time|login|sign[- ]in|access)\s+code|unique\s+code|code\s*(?:de\s+|d['’])?(?:v[ée]rification|s[ée]curit[ée]|confirmation|validation)|code\s*(?:re[çc]u|envoy[ée])|votre\s+code|code\s+est|verification\s+code|security\s+code|one-time\s+(?:code|password)|\d[- ]digit\s+code|enter\s+(?:the|your)\s+code/gi;
+const EXPLICIT_RE = /is\s+your\s+(?:\w+\s+)?code|this\s+code\s+(?:can|will|is|expires)|your\s+(?:unique|one[- ]time|login|sign[- ]in|access)\s+code|unique\s+code|code\s*(?:de\s+|d['’])?(?:v[ée]rification|s[ée]curit[ée]|confirmation|validation)|code\s*(?:re[çc]u|envoy[ée])|votre\s+code|code\s+est|verification\s+code|security\s+code|one-time\s+(?:code|password)|\d[- ]digit\s+code|enter\s+(?:the|your)\s+code|code\s+(?:confidentiel|suivant)|(?:entrez|saisissez|saisir)\s+(?:le|ce)\s+code/gi;
 
 const EXCLUDE_PREFIX_RE = /(?:n°|num[ée]ro|commande|facture|r[ée]f(?:\.|[ée]rence)?)\s*[:#]?\s*$/i;
 
@@ -512,9 +512,11 @@ function isExcludedNumber(text, idx, end, digits) {
 
 /**
  * Cherche le code dans `text` (sujet + corps, HTML déjà retiré) en suivant l'ordre de priorité :
- * 1) un nombre de 4 à 8 chiffres à moins de 60 caractères d'une formule explicite ;
+ * 1) un nombre de 4 à 8 chiffres à moins de 60 caractères d'une formule explicite (celui qui suit
+ *    « formule : » l'emporte sur tous les autres) ;
  * 2) à défaut, un groupe isolé de 6 chiffres ;
- * 3) à défaut, un groupe isolé de 4 à 8 chiffres.
+ * 3) à défaut, un groupe isolé de 4 à 8 chiffres, seulement s'il n'y en a qu'un dans le message : choisir
+ *    le premier venu faisait saisir la boîte postale de l'expéditeur (OVHcloud, 29/11/2026).
  * Écarte les années, les nombres collés à une devise/pourcentage, les numéros de téléphone à 10
  * chiffres commençant par 0, et les nombres précédés de n°/commande/facture/réf.
  */
@@ -561,15 +563,17 @@ function extractCode(text) {
   }
 
   if (phrases.length) {
-    // Près d'une phrase « votre code est… » : un nombre de six chiffres l'emporte sur un plus court
-    // (année, numéro de réservation), même un peu plus loin — à distance égale, le plus proche.
+    // Un nombre écrit juste après « formule : » est le code, quelle que soit sa longueur. Sinon, près d'une
+    // phrase « votre code est… », un nombre de six chiffres l'emporte sur un plus court (année, numéro de
+    // réservation), même un peu plus loin — à distance égale, le plus proche.
     let best = null;
     let bestScore = Infinity;
     for (const c of [...candidates, ...alnum]) {
       for (const p of phrases) {
         const dist = c.idx >= p.end ? c.idx - p.end : p.idx >= c.end ? p.idx - c.end : 0;
         if (dist > 60) continue;
-        const score = (c.alnum ? 500 : c.digits.length === 6 ? 0 : 1000) + dist;
+        const etiquete = !c.alnum && c.idx >= p.end && /^\s*[:：]\s*$/.test(text.slice(p.end, c.idx));
+        const score = (etiquete ? -1000 : c.alnum ? 500 : c.digits.length === 6 ? 0 : 1000) + dist;
         if (score < bestScore) { bestScore = score; best = c; }
       }
     }
@@ -579,5 +583,5 @@ function extractCode(text) {
   const six = candidates.find(c => c.digits.length === 6);
   if (six) return six.digits;
 
-  return candidates.length ? candidates[0].digits : null;
+  return new Set(candidates.map(c => c.digits)).size === 1 ? candidates[0].digits : null;
 }

@@ -102,6 +102,30 @@ const MESSAGES = [
   }),
 ];
 
+// Gabarit d'un e-mail « confirmez votre connexion » où l'adresse postale précède le code (OVHcloud, 29/11/2026) :
+// chiffres, nom et identifiant inventés. Le code a huit chiffres et suit « Code confidentiel: ».
+const hebergeur = ({ uid, site, avant = "", ligneCode }) => msg({
+  uid, date: RECENT,
+  from: `Hébergeur <noreply@${site}.test>`,
+  subject: "[xx000000] Confirmez votre demande de connexion",
+  body: "Hébergeur SAS\r\n2 rue de l'Exemple BP 12345\r\n54321 Ville\r\n\r\nBonjour Camille,\r\n" +
+    "Une connexion à votre compte client a été effectuée depuis l'IP 192.0.2.10. " +
+    `Vérifiez que vous êtes bien sur ${avant}notre site puis entrez le code suivant afin de confirmer l'origine de la connexion. ` +
+    `Ne le donnez à personne.\r\n${ligneCode}\r\nS'il ne s'agit pas de vous, changez votre mot de passe.\r\n` +
+    "SAS au capital de 10 000 000 euros, RCS Ville 123 456 789, siège 2 rue de l'Exemple, 54321 Ville. [ref=1.c22bc333]\r\n",
+});
+MESSAGES.push(
+  hebergeur({ uid: 8, site: "gabarit-adresse", ligneCode: "Code confidentiel: 87654321 (valable 30min)" }),
+  hebergeur({ uid: 9, site: "gabarit-sanscode", ligneCode: "" }),
+  hebergeur({ uid: 10, site: "gabarit-reference", avant: "la page 246802 de ", ligneCode: "Code confidentiel : 76543210" }),
+  msg({
+    uid: 11, date: RECENT,
+    from: "Service <noreply@nombre-seul.test>",
+    subject: "Connexion",
+    body: "Utilisez 4821 pour terminer votre connexion.\r\n",
+  }),
+);
+
 const UIDNEXT = Math.max(...MESSAGES.map(m => m.uid)) + 1;
 
 // ---------------------------------------------------------------------------
@@ -269,11 +293,24 @@ try {
     console.log("  7 aucun message ne correspond aux hints : null");
   }
 
+  // Adresse postale avant le code : c'est le code étiqueté qu'on saisit, jamais la boîte postale.
+  {
+    const r = await findLoginCode({ ...base, since: NOW, hints: ["gabarit-adresse"] });
+    assert.equal(r?.code, "87654321", "le code à huit chiffres après « Code confidentiel: », pas un numéro de l'adresse");
+    const vide = await findLoginCode({ ...base, since: NOW, hints: ["gabarit-sanscode"] });
+    assert.equal(vide, null, "plusieurs nombres et aucun code : ne rien saisir plutôt que le premier venu");
+    const ref = await findLoginCode({ ...base, since: NOW, hints: ["gabarit-reference"] });
+    assert.equal(ref?.code, "76543210", "« Code confidentiel : » l'emporte sur six chiffres proches d'une autre formule");
+    const seul = await findLoginCode({ ...base, since: NOW, hints: ["nombre-seul"] });
+    assert.equal(seul?.code, "4821", "un seul nombre dans le message, sans formule : toujours reconnu");
+    console.log("  8 adresse postale avant le code : code étiqueté retenu, aucun numéro d'adresse saisi");
+  }
+
   // checkMailbox : succès avec les bons identifiants.
   {
     const r = await checkMailbox(base);
     assert.deepEqual(r, { ok: true });
-    console.log("  8 checkMailbox avec les bons identifiants : ok:true");
+    console.log("  9 checkMailbox avec les bons identifiants : ok:true");
   }
 
   // Mauvais mot de passe : erreur neutre, qui ne contient JAMAIS le mot de passe (ni le bon, ni le mauvais).
@@ -288,12 +325,12 @@ try {
     assert.ok(threw, "un mot de passe invalide doit lever une erreur");
     assert.doesNotMatch(threw.message, new RegExp(badPass.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     assert.doesNotMatch(threw.message, new RegExp(PASS.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-    console.log("  9 mauvais mot de passe : erreur levée sans jamais contenir le mot de passe");
+    console.log(" 10 mauvais mot de passe : erreur levée sans jamais contenir le mot de passe");
 
     const r = await checkMailbox({ ...base, pass: badPass });
     assert.equal(r.ok, false);
     assert.doesNotMatch(r.message, new RegExp(badPass.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-    console.log(" 10 checkMailbox avec mauvais mot de passe : ok:false, message neutre sans le mot de passe");
+    console.log(" 11 checkMailbox avec mauvais mot de passe : ok:false, message neutre sans le mot de passe");
   }
 
   // insecureTLS refusé pour un hôte qui n'est pas 127.0.0.1 (pas de connexion réseau réelle tentée).
@@ -305,7 +342,7 @@ try {
       threw = e;
     }
     assert.ok(threw, "insecureTLS doit être refusé hors 127.0.0.1");
-    console.log(" 11 option de test insecureTLS refusée pour un hôte distant");
+    console.log(" 12 option de test insecureTLS refusée pour un hôte distant");
   }
 } catch (e) {
   failed = e;

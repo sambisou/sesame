@@ -2,9 +2,10 @@
 // envoyé par e-mail. Écrit à la main sur node:tls, sans dépendance npm.
 //
 // Règle absolue : le mot de passe de la boîte et le code trouvé ne doivent JAMAIS apparaître
-// dans un message d'erreur, une exception ou une sortie console. Ce module n'appelle jamais
-// console.* et construit ses erreurs à partir de messages fixes, sans jamais y interpoler
-// `pass` ni le code trouvé.
+// dans un message d'erreur, une exception ou une sortie console. Les erreurs sont construites à
+// partir de messages fixes, sans jamais y interpoler `pass` ni le code trouvé. La seule sortie
+// console est le diagnostic de findLoginCode : des nombres et des libellés fixes, aucun texte des
+// e-mails (sujet, corps, expéditeur), car le journal du système se lit par d'autres comptes.
 //
 // Aucune écriture sur le serveur : uniquement LOGIN, SELECT/STATUS, UID FETCH (avec BODY.PEEK,
 // qui ne marque jamais un message comme lu) et LOGOUT.
@@ -47,15 +48,10 @@ export async function findLoginCode(o) {
         if (again) chosen = { ...chosen, searchText: again.searchText };
       } catch { /* on garde le début déjà lu */ }
     }
-    const code = extractCode(chosen.searchText);
-    // Diagnostic sans le code : structure du texte autour de la phrase « votre code… », chiffres masqués.
-    try {
-      EXPLICIT_RE.lastIndex = 0;
-      const pm = EXPLICIT_RE.exec(chosen.searchText);
-      const at = pm ? pm.index : 0;
-      const extrait = chosen.searchText.slice(0, 2000).replace(/\d/g, "#").replace(/\s+/g, " ");   // texte entier (2 000 car. max), chiffres masqués
-      console.error(`[sesame] mail ${chosen.uid || "?"} : ${chosen.searchText.length} car., code ${code ? code.length + " chiffres" : "absent"} ; extrait : ${extrait}`);
-    } catch {}
+    const { code, regle } = extractCode(chosen.searchText);
+    // Diagnostic sans aucun texte du message : sa longueur, la forme du code et la règle qui l'a retenu.
+    const forme = code ? `code de ${code.length} caractères dont ${code.replace(/\D/g, "").length} chiffres` : "code absent";
+    console.error(`[sesame] mail : ${chosen.searchText.length} car., ${forme}, règle : ${regle}`);
     if (!code) return null;
     return { code, from: chosen.fromDisplay, subject: chosen.subjectDisplay, receivedAt: chosen.receivedAt };
   });
@@ -519,6 +515,7 @@ function isExcludedNumber(text, idx, end, digits) {
  *    le premier venu faisait saisir la boîte postale de l'expéditeur (OVHcloud, 29/11/2026).
  * Écarte les années, les nombres collés à une devise/pourcentage, les numéros de téléphone à 10
  * chiffres commençant par 0, et les nombres précédés de n°/commande/facture/réf.
+ * Renvoie { code, regle } : `code` vaut null si rien n'est retenu ; `regle` est un libellé fixe, pour le journal.
  */
 function extractCode(text) {
   const candidates = [];
@@ -553,7 +550,8 @@ function extractCode(text) {
   const alnum = [];
   while ((m = alnumRe.exec(text))) alnum.push({ digits: m[0], idx: m.index, end: m.index + m[0].length, alnum: true });
   candidates.sort((a, b) => a.idx - b.idx);
-  if (!candidates.length && !alnum.length) return null;
+  const rien = { code: null, regle: "aucune" };
+  if (!candidates.length && !alnum.length) return rien;
 
   const phrases = [];
   EXPLICIT_RE.lastIndex = 0;
@@ -568,20 +566,21 @@ function extractCode(text) {
     // réservation), même un peu plus loin — à distance égale, le plus proche.
     let best = null;
     let bestScore = Infinity;
+    let bestEtiquete = false;
     for (const c of [...candidates, ...alnum]) {
       for (const p of phrases) {
         const dist = c.idx >= p.end ? c.idx - p.end : p.idx >= c.end ? p.idx - c.end : 0;
         if (dist > 60) continue;
         const etiquete = !c.alnum && c.idx >= p.end && /^\s*[:：]\s*$/.test(text.slice(p.end, c.idx));
         const score = (etiquete ? -1000 : c.alnum ? 500 : c.digits.length === 6 ? 0 : 1000) + dist;
-        if (score < bestScore) { bestScore = score; best = c; }
+        if (score < bestScore) { bestScore = score; best = c; bestEtiquete = etiquete; }
       }
     }
-    if (best) return best.digits;
+    if (best) return { code: best.digits, regle: bestEtiquete ? "formule suivie de « : »" : "près d'une formule" };
   }
 
   const six = candidates.find(c => c.digits.length === 6);
-  if (six) return six.digits;
+  if (six) return { code: six.digits, regle: "six chiffres isolés" };
 
-  return new Set(candidates.map(c => c.digits)).size === 1 ? candidates[0].digits : null;
+  return new Set(candidates.map(c => c.digits)).size === 1 ? { code: candidates[0].digits, regle: "seul nombre du message" } : rien;
 }

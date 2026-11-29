@@ -126,6 +126,14 @@ MESSAGES.push(
   }),
 );
 
+// Mots repères, tous inventés : aucun ne doit sortir vers la console. Le code mêle lettres et chiffres.
+MESSAGES.push(msg({
+  uid: 12, date: RECENT,
+  from: "Expéditeur Girouette <noreply@sentinelle.test>",
+  subject: "Zanzibar : connexion au compte ab12345-xyz",
+  body: "Bonjour Zéphyrine Quenouille,\r\nIdentifiant : zq98765-xyz.\r\nZX9QK4 is your verification code.\r\n",
+}));
+
 const UIDNEXT = Math.max(...MESSAGES.map(m => m.uid)) + 1;
 
 // ---------------------------------------------------------------------------
@@ -235,6 +243,16 @@ const PORT = server.address().port;
 
 const base = { host: "127.0.0.1", port: PORT, user: USER, pass: PASS, insecureTLS: true, timeoutMs: 8000 };
 
+// Tout ce que le processus écrit pendant `travail` (console.* passe par ces deux flux) : ce que journald recevrait.
+async function ecouter(travail) {
+  const flux = [process.stdout, process.stderr];
+  const origines = flux.map(f => f.write);
+  let sortie = "";
+  for (const f of flux) f.write = morceau => { sortie += String(morceau); return true; };
+  try { return { resultat: await travail(), sortie }; }
+  finally { flux.forEach((f, i) => { f.write = origines[i]; }); }
+}
+
 let failed = null;
 try {
   // 1+2+3 : le bon message est trouvé, le message trop ancien et celui d'un autre site sont ignorés.
@@ -306,11 +324,36 @@ try {
     console.log("  8 adresse postale avant le code : code étiqueté retenu, aucun numéro d'adresse saisi");
   }
 
+  // Le diagnostic va au journal du système : des nombres et des libellés fixes, jamais un texte du message.
+  {
+    const LIGNE = /^\[sesame\] mail : \d+ car\., (?:code absent|code de \d+ caractères dont \d+ chiffres), règle : (?:formule suivie de « : »|près d'une formule|six chiffres isolés|seul nombre du message|aucune)$/;
+    const cas = [
+      ["sentinelle", "code de 6 caractères dont 2 chiffres, règle : près d'une formule"],
+      ["gabarit-adresse", "code de 8 caractères dont 8 chiffres, règle : formule suivie de « : »"],
+      ["gabarit-sanscode", "code absent, règle : aucune"],
+      ["othersite", "code de 6 caractères dont 6 chiffres, règle : près d'une formule"],
+      ["nombre-seul", "code de 4 caractères dont 4 chiffres, règle : seul nombre du message"],
+    ];
+    for (const [hint, attendu] of cas) {
+      const { sortie } = await ecouter(() => findLoginCode({ ...base, since: NOW, hints: [hint] }));
+      const lignes = sortie.split("\n").filter(Boolean);
+      assert.equal(lignes.length, 1, `${hint} : une ligne de diagnostic et rien d'autre`);
+      assert.ok(LIGNE.test(lignes[0]), `${hint} : la ligne contient autre chose que des nombres et des libellés fixes`);
+      assert.ok(lignes[0].includes(attendu), `${hint} : longueur du code ou règle inattendue`);
+    }
+    const { sortie, resultat } = await ecouter(() => findLoginCode({ ...base, since: NOW, hints: ["sentinelle"] }));
+    assert.equal(resultat?.code, "ZX9QK4");
+    for (const repere of ["Zanzibar", "ab12345", "Girouette", "Zéphyrine", "Quenouille", "zq98765", "ZX9QK4", "Bonjour", "Identifiant", "verification"]) {
+      assert.ok(!sortie.toLowerCase().includes(repere.toLowerCase()), `« ${repere} » est sorti sur la console`);
+    }
+    console.log("  9 diagnostic : longueur, chiffres du code et règle ; rien du sujet ni du corps ne sort");
+  }
+
   // checkMailbox : succès avec les bons identifiants.
   {
     const r = await checkMailbox(base);
     assert.deepEqual(r, { ok: true });
-    console.log("  9 checkMailbox avec les bons identifiants : ok:true");
+    console.log(" 10 checkMailbox avec les bons identifiants : ok:true");
   }
 
   // Mauvais mot de passe : erreur neutre, qui ne contient JAMAIS le mot de passe (ni le bon, ni le mauvais).
@@ -325,12 +368,12 @@ try {
     assert.ok(threw, "un mot de passe invalide doit lever une erreur");
     assert.doesNotMatch(threw.message, new RegExp(badPass.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     assert.doesNotMatch(threw.message, new RegExp(PASS.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-    console.log(" 10 mauvais mot de passe : erreur levée sans jamais contenir le mot de passe");
+    console.log(" 11 mauvais mot de passe : erreur levée sans jamais contenir le mot de passe");
 
     const r = await checkMailbox({ ...base, pass: badPass });
     assert.equal(r.ok, false);
     assert.doesNotMatch(r.message, new RegExp(badPass.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-    console.log(" 11 checkMailbox avec mauvais mot de passe : ok:false, message neutre sans le mot de passe");
+    console.log(" 12 checkMailbox avec mauvais mot de passe : ok:false, message neutre sans le mot de passe");
   }
 
   // insecureTLS refusé pour un hôte qui n'est pas 127.0.0.1 (pas de connexion réseau réelle tentée).
@@ -342,7 +385,7 @@ try {
       threw = e;
     }
     assert.ok(threw, "insecureTLS doit être refusé hors 127.0.0.1");
-    console.log(" 12 option de test insecureTLS refusée pour un hôte distant");
+    console.log(" 13 option de test insecureTLS refusée pour un hôte distant");
   }
 } catch (e) {
   failed = e;

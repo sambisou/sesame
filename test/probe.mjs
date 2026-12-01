@@ -44,7 +44,12 @@ const srv = http.createServer((q, r) => {
   if (u === "/banque-login") { r.writeHead(302, { location: "/vitrine" }); return r.end(); }
   if (u === "/vitrine") return r.end("<h1>Professionnels</h1><p>Vous n'êtes plus connecté à votre espace client.</p><a href='/offres'>Nos offres</a>");
   if (u === "/vitrine-muette") return r.end("<h1>Professionnels</h1><a href='/offres'>Nos offres</a>");
-  if (u === "/banque/validation") return r.end("<h1>Sécurisation</h1><p>Une étape reste à faire.</p><a href='/logout'>Déconnexion</a>");
+  if (u === "/banque/validation") return r.end("<h1>Authentification forte</h1><p>Votre connexion nécessite une sécurisation.</p><p>Démarrez l'application mobile pour valider votre identité.</p><a href='/logout'>Déconnexion</a><a href='/abandon'>Abandonner l'authentification forte</a>");
+  if (u === "/banque-form") return r.end(FORM.replace("/dashboard", "/banque/validation"));
+  if (u === "/espace-en") return r.end("<h1>My account</h1><p>You are now logged in.</p><a href='/logout'>Log out</a>");
+  if (u === "/espace-en2") return r.end("<h1>My account</h1><p>You have been signed in.</p><a href='/logout'>Log out</a>");
+  if (u === "/sortie-en") return r.end("<h1>Goodbye</h1><p>You have been logged out.</p><a href='/offers'>Offers</a>");
+  if (u === "/sortie-en2") return r.end("<h1>Goodbye</h1><p>You are no longer signed in.</p><a href='/offers'>Offers</a>");
   if (u === "/banque/accueil") return r.end("<h1>Espace client</h1><a href='/logout'>Déconnexion</a>");
   r.end("<p>accueil</p>");
 });
@@ -265,6 +270,20 @@ try {
     const r = await login({ site: "demo", caller: "test", waitForCode: false, readSecret });
     assert.notEqual(r.code, "ok.already_signed_in", `login() sur la vitrine : ${r.message}`);
     assert.equal(r.ok, false);
+    // Une page qui dit « connecté » n'est pas prise pour une fin de session, et inversement.
+    for (const [chemin, etat] of [["/espace-en", "alive"], ["/espace-en2", "alive"], ["/sortie-en", "dead"], ["/sortie-en2", "dead"]]) {
+      const s = await sonder(base + chemin);
+      assert.equal(s.state, etat, `${chemin} : ${s.state} (${s.reason})`);
+    }
+    // Le parcours réel de la banque : identifiant et mot de passe soumis, puis la page d'attente de l'appli mobile (avec
+    // « Déconnexion »). Le code rendu est celui qui fait attendre la confirmation, jamais une connexion réussie.
+    setSite({ loginUrl: `${base}/banque-form`, session: { aliveUrlRe } });
+    signedIn = false;
+    await resetTab();
+    const b2f = await login({ site: "demo", caller: "test", waitForCode: true, codeTimeoutSec: 3, readSecret });
+    assert.equal(b2f.ok, false, `page d'attente mobile : ${JSON.stringify(b2f)}`);
+    assert.equal(b2f.code, "pending.second_factor_no_field", `page d'attente mobile : ${b2f.code} (${b2f.message})`);
+    assert.match(b2f.url, /\/banque\/validation$/);
     setSite();
     console.log("  7 (g) vitrine publique et page d'attente → jamais « alive » ; espace client → alive ; login() ne s'y fie pas");
   }

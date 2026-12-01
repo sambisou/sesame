@@ -1359,7 +1359,7 @@ function aliveUrlMatches(site, url) {
   try { return new RegExp(re, "i").test(url); } catch { return false; }
 }
 // La page dit elle-même que la session est finie (texte visible, vitrine publique après déconnexion ou expiration).
-const SIGNED_OUT_NOTICE_RE = /vous n[’']?\s?[êe]tes plus connect[ée]|vous (?:avez [ée]t[ée]|[êe]tes (?:maintenant )?) ?d[ée]connect[ée]|votre session (?:a|est) expir[ée]e?|you (?:have been|are now|are no longer) (?:signed|logged)[ -](?:out|in)\b|your session has expired/i;
+const SIGNED_OUT_NOTICE_RE = /vous n[’']?\s?[êe]tes plus connect[ée]|vous (?:avez [ée]t[ée]|[êe]tes (?:maintenant )?) ?d[ée]connect[ée]|votre session (?:a|est) expir[ée]e?|you (?:have been|are now|are) (?:signed|logged)[ -]?out\b|you are no longer (?:signed|logged)[ -]?in\b|your session has expired/i;
 async function signedOutNotice(page) {
   try { return SIGNED_OUT_NOTICE_RE.test(await page.locator("body").innerText({ timeout: 2000 })); } catch { return false; }
 }

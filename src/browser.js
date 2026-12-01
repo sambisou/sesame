@@ -722,6 +722,8 @@ export async function looksSignedIn(page, site) {
       els.slice(0, 300).filter(e => !!(e.offsetWidth || e.offsetHeight)).map(e => e.getAttribute("href") || ""));
     if (hrefs.some(h => SIGNED_IN_HREF_RE.test(h))) return true;
   } catch {}
+  // Site à adresses prouvées : il faut le signe direct. L'adresse seule ne suffit pas.
+  if (strictSession(site)) return false;
   // 2. Beaucoup d'applications modernes ne rendent leur bouton « Déconnexion » qu'une fois le menu du
   //    compte ouvert : rien à trouver dans la page (constaté sur le tableau de bord Cloudflare). Signe
   //    retenu alors : le site nous a DÉPLACÉS de sa page de connexion vers une de ses pages internes
@@ -823,6 +825,10 @@ async function looksLikeLoginPage(page) {
 }
 
 async function locateUser(page, site) {
+  // Site à adresses prouvées (session.aliveUrlRe, une banque) : un identifiant SANS mot de passe ne compte que sur la page
+  // de connexion déclarée. Ailleurs c'est autre chose (01/12/2026 : lettre d'information en pied de l'espace client, la
+  // session ouverte passait pour morte) — et un identifiant de banque ne se tape jamais dans un tel champ.
+  if (strictSession(site) && !onLoginPath(site, page) && !(await locate(page, site, site.selectors?.password, PASS_SELECTORS))) return null;
   if (site.selectors?.username) return locate(page, site, site.selectors.username, []);
   const strong = await locate(page, site, null, USER_STRONG);
   if (strong) return strong;
@@ -907,6 +913,7 @@ function accountMatches(candidate, username) {
  */
 async function detectAccountScreen(page, site) {
   if (page.isClosed()) return null;
+  if (strictSession(site) && !onLoginPath(site, page)) return null;   // « autre compte » y désigne un compte bancaire
   const continueHit = site.selectors?.continueSel
     ? await locate(page, site, site.selectors.continueSel, [])
     : await findClickableByText(page, site, CONTINUE_TEXT_RE, LOGOUT_TEXT_RE);
@@ -1357,6 +1364,14 @@ function aliveUrlMatches(site, url) {
   const re = sessionSettings(site).aliveUrlRe;
   if (!re) return true;
   try { return new RegExp(re, "i").test(url); } catch { return false; }
+}
+const strictSession = site => !!sessionSettings(site).aliveUrlRe;
+/** L'onglet est-il sur la page de connexion déclarée (même hôte, même chemin) ? */
+function onLoginPath(site, page) {
+  try {
+    const a = new URL(site.loginUrl), b = new URL(page.url());
+    return a.host === b.host && a.pathname === b.pathname;
+  } catch { return false; }
 }
 // La page dit elle-même que la session est finie (texte visible, vitrine publique après déconnexion ou expiration).
 const SIGNED_OUT_NOTICE_RE = /vous n[’']?\s?[êe]tes plus connect[ée]|vous (?:avez [ée]t[ée]|[êe]tes (?:maintenant )?) ?d[ée]connect[ée]|votre session (?:a|est) expir[ée]e?|you (?:have been|are now|are) (?:signed|logged)[ -]?out\b|you are no longer (?:signed|logged)[ -]?in\b|your session has expired/i;

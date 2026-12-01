@@ -11,7 +11,7 @@ process.env.SESAME_HOME = HOME;
 process.env.SESAME_KEYCHAIN_SERVICE = "sesame-probe-" + process.pid;
 process.env.SESAME_CDP_URL = "http://127.0.0.1:9240";
 process.env.SESAME_CHROME_HEADLESS = "1";   // aucun Chrome ne doit surgir à l'écran pendant les tests
-setTimeout(() => { console.error("⏱ délai global dépassé"); process.exit(2); }, 180000).unref();   // unref : ne retient pas le processus une fois le banc fini
+setTimeout(() => { console.error("⏱ délai global dépassé"); process.exit(2); }, 420000).unref();   // unref : ne retient pas le processus une fois le banc fini
 
 const PORT = 8850;
 const base = `http://127.0.0.1:${PORT}`;
@@ -45,6 +45,17 @@ const srv = http.createServer((q, r) => {
   if (u === "/vitrine") return r.end("<h1>Professionnels</h1><p>Vous n'êtes plus connecté à votre espace client.</p><a href='/offres'>Nos offres</a>");
   if (u === "/vitrine-muette") return r.end("<h1>Professionnels</h1><a href='/offres'>Nos offres</a>");
   if (u === "/banque/validation") return r.end("<h1>Authentification forte</h1><p>Votre connexion nécessite une sécurisation.</p><p>Démarrez l'application mobile pour valider votre identité.</p><a href='/logout'>Déconnexion</a><a href='/abandon'>Abandonner l'authentification forte</a>");
+  // Espace client réel (01/12/2026) : pied de page avec une inscription à la lettre d'information (e-mail + « Valider »),
+  // tchat, filtre, et un lien « autre compte ». Rien de tout cela n'est un formulaire de connexion.
+  const PIED = '<footer><form method="get" action="/newsletter" novalidate><p>Abonnez-vous à notre newsletter</p><label>Votre adresse e-mail<input type="email" name="email" id="email"></label><button type="submit">Valider</button></form></footer>';
+  const SORTIE = '<a href="/deconnexion/deconnexion.cgi">Déconnexion</a>';
+  if (u === "/banque/pageaccueil") return r.end(`<h1>Espace client</h1>${SORTIE}<input type="text" name="filtre" aria-label="Filtrer"><textarea placeholder="Votre message"></textarea>${PIED}`);
+  if (u === "/banque/comptes") return r.end(`<h1>Comptes</h1>${SORTIE}<a href="/virement">Virement vers un autre compte</a>${PIED}`);
+  if (u === "/banque/expiree") return r.end(`<h1>Espace client</h1><p>Votre session a expiré.</p>${SORTIE}${PIED}`);
+  if (u === "/banque/vide") return r.end(`<h1>Service indisponible</h1>${PIED}`);
+  if (u === "/banque/mdp") return r.end(`<h1>Espace client</h1>${SORTIE}${FORM}`);
+  if (u === "/vitrine-lettre") return r.end(`<h1>Professionnels</h1><a href="/offres">Nos offres</a>${PIED}`);
+  if (u === "/vitrine-fin") return r.end(`<h1>Professionnels</h1><p>Vous n'êtes plus connecté à votre espace client.</p>${PIED}`);
   if (u === "/banque-form") return r.end(FORM.replace("/dashboard", "/banque/validation"));
   if (u === "/espace-en") return r.end("<h1>My account</h1><p>You are now logged in.</p><a href='/logout'>Log out</a>");
   if (u === "/espace-en2") return r.end("<h1>My account</h1><p>You have been signed in.</p><a href='/logout'>Log out</a>");
@@ -284,6 +295,39 @@ try {
     assert.equal(b2f.ok, false, `page d'attente mobile : ${JSON.stringify(b2f)}`);
     assert.equal(b2f.code, "pending.second_factor_no_field", `page d'attente mobile : ${b2f.code} (${b2f.message})`);
     assert.match(b2f.url, /\/banque\/validation$/);
+    setSite();
+    // (h) L'inscription à la lettre d'information n'est pas un formulaire de connexion (01/12/2026) : l'espace client qui
+    //     la porte en pied de page est une session ouverte, et l'identifiant n'y est jamais tapé.
+    const ouvert = { aliveUrlRe };
+    const ecarts = [];
+    for (const [chemin, etat] of [["/banque/pageaccueil", "alive"], ["/banque/comptes", "alive"], ["/banque/expiree", "dead"],
+                                  ["/banque/vide", "unknown"], ["/vitrine-lettre", "unknown"], ["/vitrine-fin", "dead"]]) {
+      setSite({ loginUrl: `${base}/banque-form`, session: ouvert });
+      await tabTo(base + chemin);
+      const s = await probe({ site: "demo", caller: "test" });
+      if (s.state !== etat) ecarts.push(`${chemin} : ${s.state} au lieu de ${etat} (${s.reason})`);
+    }
+    for (const chemin of ["/banque/pageaccueil", "/banque/expiree", "/vitrine-lettre", "/vitrine-fin"]) {
+      setSite({ loginUrl: `${base}/banque-form`, session: ouvert });
+      hits["/newsletter"] = 0;
+      await tabTo(base + chemin);
+      const l = await login({ site: "demo", caller: "test", waitForCode: true, codeTimeoutSec: 3, readSecret });
+      if (hits["/newsletter"]) ecarts.push(`login() depuis ${chemin} : identifiant envoyé à la lettre d'information`);
+      const attendu = chemin === "/banque/pageaccueil" ? "ok.already_signed_in" : "pending.second_factor_no_field";
+      if (l.code !== attendu) ecarts.push(`login() depuis ${chemin} : ${l.code} au lieu de ${attendu}`);
+    }
+    // Un mot de passe affiché reste un formulaire, même à une adresse de l'espace client.
+    setSite({ loginUrl: `${base}/banque-form`, session: ouvert });
+    await tabTo(`${base}/banque/mdp`);
+    const mdp = await probe({ site: "demo", caller: "test" });
+    if (mdp.state === "alive") ecarts.push("mot de passe affiché : alive");
+    // Un site sans aliveUrlRe garde la règle d'avant : un champ e-mail vaut formulaire.
+    setSite();
+    await tabTo(`${base}/banque/pageaccueil`);
+    const autre = await probe({ site: "demo", caller: "test" });
+    if (autre.state !== "dead") ecarts.push(`site sans aliveUrlRe : ${autre.state}`);
+    assert.deepEqual(ecarts, [], "\n  - " + ecarts.join("\n  - "));
+    console.log("  8 (h) lettre d'information en pied de page : session vue, identifiant jamais tapé dedans, vitrine toujours refusée");
     setSite();
     console.log("  7 (g) vitrine publique et page d'attente → jamais « alive » ; espace client → alive ; login() ne s'y fie pas");
   }

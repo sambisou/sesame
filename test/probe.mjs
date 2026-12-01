@@ -40,6 +40,12 @@ const srv = http.createServer((q, r) => {
   // Défi anti-robot résiduel sur l'onglet : aucun formulaire, une frame de défi (bframe) bien visible.
   if (u === "/defi") return r.end('<h1>Vérification</h1><iframe src="/recaptcha/api2/bframe?k=abc" width="400" height="580" title="défi"></iframe>');
   if (u === "/recaptcha/api2/bframe") return r.end("<p>Sélectionnez toutes les images contenant un feu.</p>");
+  // Banque (30/11/2026) : session tombée, la page de connexion renvoie vers la vitrine publique, sans formulaire.
+  if (u === "/banque-login") { r.writeHead(302, { location: "/vitrine" }); return r.end(); }
+  if (u === "/vitrine") return r.end("<h1>Professionnels</h1><p>Vous n'êtes plus connecté à votre espace client.</p><a href='/offres'>Nos offres</a>");
+  if (u === "/vitrine-muette") return r.end("<h1>Professionnels</h1><a href='/offres'>Nos offres</a>");
+  if (u === "/banque/validation") return r.end("<h1>Sécurisation</h1><p>Une étape reste à faire.</p><a href='/logout'>Déconnexion</a>");
+  if (u === "/banque/accueil") return r.end("<h1>Espace client</h1><a href='/logout'>Déconnexion</a>");
   r.end("<p>accueil</p>");
 });
 await new Promise(r => srv.listen(PORT, "127.0.0.1", r));
@@ -231,6 +237,36 @@ try {
     assert.equal(siteState("demo").lastCode, "fail.captcha", "le dernier code est tout de même noté");
     setSite();
     console.log("  6 (f) captcha vu par la sonde → fail.captcha, probe: true, aucune navigation, pas compté pour le verrou");
+  }
+
+  // (g) Vitrine publique après la fin de session : jamais « alive », ni par le texte qu'elle affiche, ni par son
+  //     adresse (session.aliveUrlRe), ni sur la page d'attente d'un second facteur qui montre « Déconnexion ».
+  //     login() ne s'y fie pas non plus : jamais ok.already_signed_in.
+  {
+    const aliveUrlRe = "/banque/(?!validation)";
+    const sonder = async (url, session) => {
+      setSite({ loginUrl: `${base}/banque-login`, ...(session ? { session } : {}) });
+      await tabTo(url);
+      return probe({ site: "demo", caller: "test" });
+    };
+    let p = await sonder(`${base}/vitrine`);
+    assert.equal(p.state, "dead", `vitrine qui annonce la fin de session : ${p.state} (${p.reason})`);
+    assert.match(p.reason, /fin de session/);
+    p = await sonder(`${base}/vitrine-muette`, { aliveUrlRe });
+    assert.notEqual(p.state, "alive", `vitrine hors de aliveUrlRe : ${p.reason}`);
+    p = await sonder(`${base}/banque/validation`, { aliveUrlRe });
+    assert.notEqual(p.state, "alive", `page d'attente d'un second facteur : ${p.reason}`);
+    p = await sonder(`${base}/banque/accueil`, { aliveUrlRe });
+    assert.equal(p.state, "alive", `espace client : ${p.state} (${p.reason})`);
+    p = await sonder(`${base}/banque/accueil`, { aliveUrlRe: "(" });
+    assert.notEqual(p.state, "alive", "une expression illisible ne prouve rien");
+    setSite({ loginUrl: `${base}/banque-login`, session: { aliveUrlRe } });
+    await tabTo(`${base}/vitrine`);
+    const r = await login({ site: "demo", caller: "test", waitForCode: false, readSecret });
+    assert.notEqual(r.code, "ok.already_signed_in", `login() sur la vitrine : ${r.message}`);
+    assert.equal(r.ok, false);
+    setSite();
+    console.log("  7 (g) vitrine publique et page d'attente → jamais « alive » ; espace client → alive ; login() ne s'y fie pas");
   }
 } catch (e) {
   failed = e;

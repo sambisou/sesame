@@ -712,6 +712,9 @@ export async function hasLoginFields(page, site) {
  */
 export async function looksSignedIn(page, site) {
   if (page.isClosed()) return false;
+  // 0. Ce qui interdit de conclure : la page annonce la fin de session, ou le site ne compte comme connectées
+  //    que certaines adresses (session.aliveUrlRe) et celle-ci n'en est pas.
+  if (!aliveUrlMatches(site, page.url()) || await signedOutNotice(page)) return false;
   // 1. La page offre de se déconnecter : signe direct, quand il est là.
   if (await findClickableByText(page, site, SIGNED_IN_TEXT_RE)) return true;
   try {
@@ -1347,6 +1350,20 @@ const deadUrlMatches = (site, url) => {
   try { return new RegExp(re, "i").test(url); } catch { return String(url).includes(re); }
 };
 
+/** `session.aliveUrlRe` : les seules adresses qui peuvent valoir session ouverte (sans ce réglage : toutes).
+ *  Une banque renvoie vers sa vitrine publique quand la session tombe : « ailleurs que la page de connexion » n'y
+ *  prouve rien. Une expression illisible ne prouve rien non plus : aucune adresse ne passe. */
+function aliveUrlMatches(site, url) {
+  const re = sessionSettings(site).aliveUrlRe;
+  if (!re) return true;
+  try { return new RegExp(re, "i").test(url); } catch { return false; }
+}
+// La page dit elle-même que la session est finie (texte visible, vitrine publique après déconnexion ou expiration).
+const SIGNED_OUT_NOTICE_RE = /vous n[’']?\s?[êe]tes plus connect[ée]|vous (?:avez [ée]t[ée]|[êe]tes (?:maintenant )?) ?d[ée]connect[ée]|votre session (?:a|est) expir[ée]e?|you (?:have been|are now|are no longer) (?:signed|logged)[ -](?:out|in)\b|your session has expired/i;
+async function signedOutNotice(page) {
+  try { return SIGNED_OUT_NOTICE_RE.test(await page.locator("body").innerText({ timeout: 2000 })); } catch { return false; }
+}
+
 /**
  * Sonde la session d'un site SANS rien remplir ni lire de secret : dit si l'onglet du site est connecté
  * (alive), déconnecté (dead), indéterminé (unknown) ou au milieu d'un défi (challenge : mot de passe, code
@@ -1354,7 +1371,8 @@ const deadUrlMatches = (site, url) => {
  * Cible de la sonde : site.session.probeUrl ; à défaut l'URL courante de l'onglet si elle est sur le site
  * et ne ressemble pas à une page de connexion/déconnexion ; sinon loginUrl. Sans onglet : openPage. Avec :
  * page.goto. Puis jusqu'à 8 s (pas de 500 ms) tant que rien de concluant n'apparaît (redirections).
- * Verdict dans cet ordre : deadUrlRe ⇒ dead ; aliveSel visible ⇒ alive ; formulaire ⇒ dead ;
+ * Verdict dans cet ordre : deadUrlRe ⇒ dead ; aliveSel visible ⇒ alive ; page qui annonce la fin de session ⇒ dead ;
+ * formulaire ⇒ dead ; adresse hors de session.aliveUrlRe ⇒ jamais alive ;
  * looksSignedIn ⇒ alive ; sinon unknown.
  * Renvoie { state, page, url (publique), reason, aliveSel (true si c'est le sélecteur qui a tranché) }.
  */
@@ -1394,6 +1412,7 @@ export async function probeSession(browser, site, { onEvent = () => {} } = {}) {
     const url = page.url();
     if (deadUrlMatches(site, url)) return { state: "dead", reason: "adresse de session morte (deadUrlRe)" };
     if (await aliveSelVisible(page, site)) return { state: "alive", reason: "sélecteur de session visible (aliveSel)", aliveSel: true };
+    if (await signedOutNotice(page)) return { state: "dead", reason: "la page annonce la fin de session" };
     if (await hasLoginFields(page, site)) return { state: "dead", reason: "formulaire de connexion affiché" };
     if (await looksSignedIn(page, site)) return { state: "alive", reason: "page interne avec signe de session" };
     return null;

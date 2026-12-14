@@ -63,6 +63,13 @@ const srv = http.createServer((q, r) => {
   // 2b. Vérification humaine annoncée par le texte seul (pas d'iframe).
   if (u === "/captcha-texte") return r.end(`<h1>Connexion</h1><p>Veuillez vérifier que vous êtes bien humain avant de continuer.</p><form id="f">${FORM_FIELDS}</form>
     <script>f.addEventListener("submit", e => e.preventDefault());</script>`);
+  // 3b. Redirection LENTE (Booking) : le formulaire reste 12 s après l'envoi, puis on arrive.
+  if (u === "/lent") return r.end(`<h1>Connexion</h1><form id="f">${FORM_FIELDS}</form>
+    <script>f.addEventListener("submit", e => { e.preventDefault(); setTimeout(() => location.href = "/espace", 12000); });</script>`);
+  // 3c. Le mot de passe disparaît vite, l'espace attendu n'arrive que quelques secondes après (relais).
+  if (u === "/relais") return r.end(`<h1>Connexion</h1><form method="get" action="/relais-attente">${FORM_FIELDS}</form>`);
+  if (u === "/relais-attente") return r.end('<p>Redirection…</p><script>setTimeout(() => location.href = "/espace", 6000);</script>');
+  if (u === "/espace") return r.end('<h1>Tableau de bord</h1><a href="/logout">Déconnexion</a>');
   // 3. Le formulaire ne bouge pas : ni message, ni captcha, le champ mot de passe reste là.
   if (u === "/inchange") return r.end(`<h1>Connexion</h1><form id="f">${FORM_FIELDS}</form>
     <script>f.addEventListener("submit", e => e.preventDefault());</script>`);
@@ -83,8 +90,8 @@ const outcomes = await import("../src/outcomes.js");
 
 // Un site par cas (même domaine : l'onglet unique est ramené sur about:blank entre deux cas, voir resetTab).
 const SITES = { mauvais: "/mauvais", "mauvais-blancs": "/mauvais-blancs", captcha: "/captcha", "captcha-texte": "/captcha-texte", inchange: "/inchange", "deux-etapes": "/deux-etapes",
-  "badge-v3": "/badge-v3", "challenge-mot": "/challenge-mot", interstitiel: "/interstitiel", impasse: "/impasse" };
-const siteDef = (k, p) => ({ domain: "127.0.0.1", loginUrl: base + p, policy: "always", selectors: {}, ...(k === "interstitiel" ? { successUrl: "/dashboard" } : {}) });
+  "badge-v3": "/badge-v3", "challenge-mot": "/challenge-mot", interstitiel: "/interstitiel", impasse: "/impasse", lent: "/lent", relais: "/relais" };
+const siteDef = (k, p) => ({ domain: "127.0.0.1", loginUrl: base + p, policy: "always", selectors: {}, ...(k === "interstitiel" ? { successUrl: "/dashboard" } : {}), ...(k === "lent" || k === "relais" ? { successUrl: "/espace$" } : {}) });
 cfg.saveSites(Object.fromEntries(Object.entries(SITES).map(([k, p]) => [k, siteDef(k, p)])));
 for (const k of Object.keys(SITES)) kc.setSecret(k, k === "mauvais-blancs" ? SECRET_BLANCS : SECRET);
 
@@ -238,6 +245,15 @@ try {
     console.log("  2e successUrl manqué À CAUSE d'un défi → fail.captcha (pas « arrivé ailleurs »)");
   }
 
+  // 3b/3c. Redirection lente jusqu'à l'espace attendu : c'est une réussite, pas un échec.
+  for (const k of ["lent", "relais"]) {
+    await resetTab();
+    const r = await login({ site: k, caller: "test", waitForCode: false, readSecret });
+    results.push([r, k]);
+    assert.equal(r.code, "ok.signed_in", `${k} : ${r.code} (${r.message})`);
+    console.log(`  3 ${k} : arrivé après coup dans l'espace attendu → ok.signed_in`);
+  }
+
   // 3. Formulaire inchangé : ni message, ni captcha → fail.form_unchanged, retry later.
   await resetTab();
   {
@@ -292,7 +308,7 @@ try {
 
   // 6. Tout résultat porte outcome, code, retry, actor — cohérents avec la table et avec `ok`.
   for (const [r, label] of results) checkShape(r, label);
-  assert.equal(secretReads, 10, `le secret doit avoir été lu une fois par connexion (${secretReads})`);
+  assert.equal(secretReads, 12, `le secret doit avoir été lu une fois par connexion (${secretReads})`);
   console.log(`  6 ${results.length} réponses : outcome, code, retry, actor présents et cohérents ; jamais le mot de passe`);
 } catch (e) {
   failed = e;

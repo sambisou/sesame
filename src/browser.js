@@ -1477,6 +1477,28 @@ async function waitPasswordGone(page, site, ms) {
   return false;
 }
 
+/**
+ * Le site dit où l'on doit arriver (`successUrl`) : lui laisser le temps d'y être avant de conclure à un échec.
+ * Booking redirige en chaîne pendant plus de huit secondes : Sésame annonçait « formulaire inchangé » ou « arrivé
+ * ailleurs » pour des connexions réussies, puis posait le verrou d'essais. Arrivé = adresse attendue ET plus de
+ * mot de passe à l'écran. On rend la main tout de suite devant un captcha ou un message d'erreur du site.
+ */
+async function waitArrival(page, site, field, mask, ms = 20000) {
+  if (!site.successUrl) return false;
+  let re = null;
+  try { re = new RegExp(site.successUrl, "i"); } catch {}
+  const deadline = Date.now() + ms;
+  while (!page.isClosed()) {
+    const url = page.url();
+    if ((re ? re.test(url) : url.includes(site.successUrl)) && !(await locate(page, site, site.selectors?.password, PASS_SELECTORS).catch(() => true))) return true;
+    if (Date.now() >= deadline) break;
+    if (await detectCaptcha(page).catch(() => false)) break;
+    if (field && await readFormError(page, site, field, mask).catch(() => null)) break;
+    await page.waitForTimeout(500);
+  }
+  return false;
+}
+
 /** Champ mot de passe visible dans UNE frame donnée (pas de recherche globale) : sélecteur du site, ou générique. */
 async function passInFrame(page, site, frame) {
   const sels = site.selectors?.password ? [site.selectors.password] : PASS_SELECTORS;
@@ -1951,7 +1973,7 @@ export async function fillLogin(page, site, secret, { submitForm = true, waitSec
     steps.push(`formulaire soumis (${how})`);
     await page.waitForLoadState("domcontentloaded", { timeout: 20000 }).catch(() => {});
     // Laisser le site basculer avant de juger : mot de passe refusé ou 2e facteur ?
-    const passwordGone = await waitPasswordGone(page, site, 8000);
+    const passwordGone = await waitPasswordGone(page, site, 8000) || await waitArrival(page, site, pass, mask);
     if (!passwordGone) {
       // Le formulaire est toujours là : la connexion n'a PAS abouti. On vide le champ, puis on répond un
       // échec — longtemps Sésame renvoyait « ok » avec un simple indice, et l'IA annonçait une réussite.
@@ -2027,9 +2049,11 @@ export async function fillLogin(page, site, secret, { submitForm = true, waitSec
   // partenaire de Booking et son site voyageur partagent booking.com. `successUrl` dit où l'on doit arriver.
   let successVerified = false;
   if (site.successUrl && !page.isClosed()) {
-    const landed = page.url();
+    let landed = page.url();
     try { successVerified = new RegExp(site.successUrl, "i").test(landed); } catch { successVerified = landed.includes(site.successUrl); }
+    if (!successVerified && submitForm) successVerified = await waitArrival(page, site, null, mask);
     if (!successVerified) {
+      landed = page.isClosed() ? landed : page.url();
       return coded("fail.landed_elsewhere", { ok: false, steps, url: publicUrl(landed),
         reason: `La connexion a abouti, mais sur ${publicUrl(landed)} au lieu de l'espace attendu pour « ${site.key} » (${site.successUrl}). C'est probablement le mauvais compte ou le mauvais espace.` });
     }

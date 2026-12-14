@@ -70,6 +70,9 @@ const srv = http.createServer((q, r) => {
   if (u === "/relais") return r.end(`<h1>Connexion</h1><form method="get" action="/relais-attente">${FORM_FIELDS}</form>`);
   if (u === "/relais-attente") return r.end('<p>Redirection…</p><script>setTimeout(() => location.href = "/espace", 6000);</script>');
   if (u === "/espace") return r.end('<h1>Tableau de bord</h1><a href="/logout">Déconnexion</a>');
+  // 3d/3e. Seconde page de mot de passe (Booking). 3e : un AUTRE compte y est affiché, rien ne doit être tapé.
+  if (u === "/double" || u === "/double-autre") return r.end(`<h1>Connexion</h1><form method="post" action="${u}-mdp">${FORM_FIELDS}</form>`);
+  if (u === "/double-mdp" || u === "/double-autre-mdp") return r.end(`<h1>Saisissez le mot de passe</h1><form method="post" action="/espace"><input id="username" name="username" readonly value="${u === "/double-mdp" ? SECRET.username : "autre@exemple.fr"}"><input id="password" name="password" type="password"><button type="submit">Suivant</button></form>`);
   // 3. Le formulaire ne bouge pas : ni message, ni captcha, le champ mot de passe reste là.
   if (u === "/inchange") return r.end(`<h1>Connexion</h1><form id="f">${FORM_FIELDS}</form>
     <script>f.addEventListener("submit", e => e.preventDefault());</script>`);
@@ -90,8 +93,8 @@ const outcomes = await import("../src/outcomes.js");
 
 // Un site par cas (même domaine : l'onglet unique est ramené sur about:blank entre deux cas, voir resetTab).
 const SITES = { mauvais: "/mauvais", "mauvais-blancs": "/mauvais-blancs", captcha: "/captcha", "captcha-texte": "/captcha-texte", inchange: "/inchange", "deux-etapes": "/deux-etapes",
-  "badge-v3": "/badge-v3", "challenge-mot": "/challenge-mot", interstitiel: "/interstitiel", impasse: "/impasse", lent: "/lent", relais: "/relais" };
-const siteDef = (k, p) => ({ domain: "127.0.0.1", loginUrl: base + p, policy: "always", selectors: {}, ...(k === "interstitiel" ? { successUrl: "/dashboard" } : {}), ...(k === "lent" || k === "relais" ? { successUrl: "/espace$" } : {}) });
+  "badge-v3": "/badge-v3", "challenge-mot": "/challenge-mot", interstitiel: "/interstitiel", impasse: "/impasse", lent: "/lent", relais: "/relais", double: "/double", "double-autre": "/double-autre" };
+const siteDef = (k, p) => ({ domain: "127.0.0.1", loginUrl: base + p, policy: "always", selectors: {}, ...(k === "interstitiel" ? { successUrl: "/dashboard" } : {}), ...(["lent", "relais", "double", "double-autre"].includes(k) ? { successUrl: "/espace$" } : {}) });
 cfg.saveSites(Object.fromEntries(Object.entries(SITES).map(([k, p]) => [k, siteDef(k, p)])));
 for (const k of Object.keys(SITES)) kc.setSecret(k, k === "mauvais-blancs" ? SECRET_BLANCS : SECRET);
 
@@ -246,12 +249,21 @@ try {
   }
 
   // 3b/3c. Redirection lente jusqu'à l'espace attendu : c'est une réussite, pas un échec.
-  for (const k of ["lent", "relais"]) {
+  for (const k of ["lent", "relais", "double"]) {
     await resetTab();
     const r = await login({ site: k, caller: "test", waitForCode: false, readSecret });
     results.push([r, k]);
     assert.equal(r.code, "ok.signed_in", `${k} : ${r.code} (${r.message})`);
     console.log(`  3 ${k} : arrivé après coup dans l'espace attendu → ok.signed_in`);
+  }
+
+  await resetTab();
+  {
+    const r = await login({ site: "double-autre", caller: "test", waitForCode: false, readSecret });
+    results.push([r, "double-autre"]);
+    assert.equal(r.ok, false, `autre compte : ${r.code} (${r.message})`);
+    assert.ok(!r.steps.some(s => s.startsWith("seconde page")), "rien ne doit être tapé pour un autre compte");
+    console.log("  3 seconde page d'un autre compte : rien saisi");
   }
 
   // 3. Formulaire inchangé : ni message, ni captcha → fail.form_unchanged, retry later.
@@ -308,7 +320,7 @@ try {
 
   // 6. Tout résultat porte outcome, code, retry, actor — cohérents avec la table et avec `ok`.
   for (const [r, label] of results) checkShape(r, label);
-  assert.equal(secretReads, 12, `le secret doit avoir été lu une fois par connexion (${secretReads})`);
+  assert.equal(secretReads, 14, `le secret doit avoir été lu une fois par connexion (${secretReads})`);
   console.log(`  6 ${results.length} réponses : outcome, code, retry, actor présents et cohérents ; jamais le mot de passe`);
 } catch (e) {
   failed = e;

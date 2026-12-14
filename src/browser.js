@@ -1478,6 +1478,32 @@ async function waitPasswordGone(page, site, ms) {
 }
 
 /**
+ * Booking : le premier envoi (identifiant + mot de passe) mène à une SECONDE page qui redemande le mot de passe.
+ * Une seule reprise, et seulement si : le site a une `successUrl`, l'adresse a changé, aucun message d'erreur ni
+ * captcha, le champ est vide, et le compte affiché sur cette page est bien le nôtre.
+ */
+async function secondPasswordPage(page, site, secret, steps, mask, before) {
+  if (!site.successUrl || !secret?.password || !secret.username) return;
+  for (let i = 0; i < 16 && !page.isClosed() && publicUrl(page.url()) === before; i++) await page.waitForTimeout(500);
+  if (page.isClosed() || publicUrl(page.url()) === before) return;
+  await page.waitForLoadState("domcontentloaded", { timeout: 10000 }).catch(() => {});
+  await page.waitForTimeout(1500);
+  const pass = await locate(page, site, site.selectors?.password, PASS_SELECTORS).catch(() => null);
+  if (!pass || !onSite(page, site, pass.frame)) return;
+  if (await pass.el.evaluate(e => e.value).catch(() => "x")) return;
+  if (await detectCaptcha(page) || await readFormError(page, site, pass, mask).catch(() => null)) return;
+  // Le compte peut être dans un champ en lecture seule (non « saisissable ») ou écrit dans la page.
+  const typed = await pass.frame.evaluate(() => [...document.querySelectorAll("input:not([type=password]):not([type=hidden])")]
+    .filter(e => e.offsetParent && e.value && /user|login|mail|ident/i.test(e.name + e.id + e.autocomplete)).map(e => e.value)).catch(() => []);
+  const shown = typed.length ? typed : findAccountCandidates(await accountDisplayText(page, site));
+  if (!shown.length || !shown.some(c => accountMatches(c, secret.username))) return;
+  await typeInto(pass.el, secret.password);
+  const how = await submit(page, site, pass.el, steps, [secret.password, secret.username]);
+  steps.push(`seconde page de mot de passe remplie et soumise (${how})`);
+  await page.waitForLoadState("domcontentloaded", { timeout: 20000 }).catch(() => {});
+}
+
+/**
  * Le site dit où l'on doit arriver (`successUrl`) : lui laisser le temps d'y être avant de conclure à un échec.
  * Booking redirige en chaîne pendant plus de huit secondes : Sésame annonçait « formulaire inchangé » ou « arrivé
  * ailleurs » pour des connexions réussies, puis posait le verrou d'essais. Arrivé = adresse attendue ET plus de
@@ -1969,9 +1995,11 @@ export async function fillLogin(page, site, secret, { submitForm = true, waitSec
 
   let secondFactor = null;
   if (submitForm) {
+    const before = publicUrl(page.url());
     const how = await submit(page, site, pass.el, steps, [secret?.password, secret?.username]);
     steps.push(`formulaire soumis (${how})`);
     await page.waitForLoadState("domcontentloaded", { timeout: 20000 }).catch(() => {});
+    await secondPasswordPage(page, site, secret, steps, mask, before);
     // Laisser le site basculer avant de juger : mot de passe refusé ou 2e facteur ?
     const passwordGone = await waitPasswordGone(page, site, 8000) || await waitArrival(page, site, pass, mask);
     if (!passwordGone) {

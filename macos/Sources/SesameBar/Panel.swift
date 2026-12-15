@@ -95,7 +95,7 @@ struct Panel: View {
             rows += store.sitesToMigrate.isEmpty ? 0 : (store.migrationReport == nil ? 62 : 80)
             return min(max(rows, 120), 440)
         case .cards:
-            return min(max(70 + CGFloat(store.cards.count) * 84, 140), 440)
+            return min(max(130 + CGFloat(store.cards.count) * 90, 190), 480)
         case .activity:
             return min(130 + CGFloat(min(visibleEvents.count, 8)) * 24 + (store.extensionStatus.level == 3 ? 0 : 28), 440)
         }
@@ -116,6 +116,7 @@ struct Panel: View {
                         Text(c.label).font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(1)
                         Spacer()
                         Text(c.rule == "valider" ? t("cards_rule_ask") : t("cards_rule_auto")).font(.system(size: 10.5)).foregroundStyle(Palette.muted)
+                        Button(t("cards_edit")) { store.askCardOnPhone(c.id) }.controlSize(.mini)
                     }
                     Text(t("cards_limits", euro(c.perPayment), euro(c.perMonth), euro(c.left)))
                         .font(.system(size: 11)).foregroundStyle(Palette.muted)
@@ -125,8 +126,17 @@ struct Panel: View {
                 }
                 .padding(.horizontal, 14).padding(.vertical, 7)
             }
-            Button(t("cards_refresh")) { store.refreshCards() }.controlSize(.mini)
-                .padding(.horizontal, 14).padding(.vertical, 6)
+            Text(t("cards_add_hint")).font(.system(size: 10.5)).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 14).padding(.top, 4)
+            if let r = store.cardsRequest {
+                Text(r).font(.system(size: 10.5)).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 14).padding(.top, 2)
+            }
+            HStack(spacing: 8) {
+                Button(t("cards_add")) { store.askCardOnPhone(nil) }.controlSize(.small).buttonStyle(.borderedProminent)
+                Button(t("cards_refresh")) { store.refreshCards() }.controlSize(.mini)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 6)
         }
     }
 

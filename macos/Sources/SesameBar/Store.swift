@@ -62,6 +62,8 @@ final class Store {
     var cards: [CardInfo] = []
     var cardsState: String? = t("cards_loading")
     private var cardsReading = false
+    /// Après « Ajouter une carte » / « Modifier » : ce que le Mac a lancé sur l'atelier (aucun chiffre de carte ne passe par ici).
+    var cardsRequest: String?
     /// Sites dont l'élément Trousseau n'appartient pas à l'assistant (créés avant 0.5.1, ou par une autre
     /// application) : `migrateKeychain` les corrige. Voir checkMigration.
     var sitesToMigrate: [String] = []
@@ -212,6 +214,31 @@ final class Store {
                 self.cardsReading = false
                 if let parsed { self.cards = parsed; self.cardsState = parsed.isEmpty ? t("cards_none") : nil }
                 else { self.cardsState = t("cards_unreachable") }
+            }
+        }
+    }
+
+    /// Fait arriver la fiche « nouvelle carte » (name == nil) ou « réglages de la carte <name> » sur l'iPhone de Sam.
+    /// Le Mac ne saisit jamais un numéro : il lance seulement `client.py demander-carte` sur l'atelier, détaché (la fiche
+    /// reste ouverte quinze minutes ; le pont de l'atelier porte la réponse signée Face ID au coffre).
+    func askCardOnPhone(_ name: String?) {
+        let safe = (name ?? "").filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        let args = safe.isEmpty ? "" : " \(safe) --modifier"
+        cardsRequest = t("cards_request_sending")
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            p.arguments = ["-lc", "ssh -o BatchMode=yes atelier 'cd ~/workspace/fil-rouge/serveur/sesame && nohup python3 client.py demander-carte\(args) >/dev/null 2>&1 & sleep 2; echo lance'"]
+            let out = Pipe(); p.standardOutput = out; p.standardError = Pipe()
+            var ok = false
+            if (try? p.run()) != nil {
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit()
+                ok = p.terminationStatus == 0 && String(data: data, encoding: .utf8)?.contains("lance") == true
+            }
+            DispatchQueue.main.async {
+                self?.cardsRequest = ok ? t("cards_request_sent") : t("cards_unreachable")
+                if ok { DispatchQueue.main.asyncAfter(deadline: .now() + 60) { self?.refreshCards() } }
             }
         }
     }

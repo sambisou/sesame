@@ -190,7 +190,7 @@ final class Store {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            p.arguments = ["-lc", "ssh -o BatchMode=yes -o ConnectTimeout=5 atelier 'python3 ~/workspace/fil-rouge/serveur/sesame/client.py cartes'"]
+            p.arguments = ["-lc", "ssh -o BatchMode=yes atelier 'python3 ~/workspace/fil-rouge/serveur/sesame/client.py cartes'"]
             let out = Pipe(); p.standardOutput = out; p.standardError = Pipe()
             var parsed: [CardInfo]?
             if (try? p.run()) != nil {

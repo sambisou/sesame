@@ -34,6 +34,17 @@ struct Event: Identifiable, Equatable {
     var detail: String?
 }
 
+/// Une carte du coffre de l'atelier : jamais de numéro, seulement le libellé, les plafonds et ce qui reste.
+struct CardInfo: Identifiable, Equatable {
+    var id: String
+    var label: String
+    var perPayment: Double
+    var perMonth: Double
+    var left: Double
+    var rule: String
+    var domains: [String]
+}
+
 /// Lit et modifie les fichiers de Sésame, exactement comme la CLI : mêmes chemins, même Trousseau, même journal.
 @Observable
 final class Store {
@@ -47,6 +58,10 @@ final class Store {
     var claudeStatus = ClaudeConnect.Status()
     var claudeStatusChecked = false
     var lastError: String?
+    /// Cartes du coffre de l'atelier (lues par ssh, lecture seule) ; `cardsState` : nil = lues, sinon message.
+    var cards: [CardInfo] = []
+    var cardsState: String? = t("cards_loading")
+    private var cardsReading = false
     /// Sites dont l'élément Trousseau n'appartient pas à l'assistant (créés avant 0.5.1, ou par une autre
     /// application) : `migrateKeychain` les corrige. Voir checkMigration.
     var sitesToMigrate: [String] = []
@@ -164,6 +179,39 @@ final class Store {
                 self.claudeProbing = false
                 self.claudeStatusChecked = true
                 if st != self.claudeStatus { self.claudeStatus = st }
+            }
+        }
+    }
+
+    /// Lit la liste des cartes du coffre de l'atelier : libellés et plafonds seulement, jamais un chiffre de carte.
+    func refreshCards() {
+        if cardsReading { return }
+        cardsReading = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            p.arguments = ["-lc", "ssh -o BatchMode=yes -o ConnectTimeout=5 atelier 'python3 ~/workspace/fil-rouge/serveur/sesame/client.py cartes'"]
+            let out = Pipe(); p.standardOutput = out; p.standardError = Pipe()
+            var parsed: [CardInfo]?
+            if (try? p.run()) != nil {
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit()
+                if p.terminationStatus == 0,
+                   let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   (o["ok"] as? Bool) == true, let arr = o["cartes"] as? [[String: Any]] {
+                    parsed = arr.map { c in
+                        CardInfo(id: c["carte"] as? String ?? "?", label: c["libelle"] as? String ?? "",
+                                 perPayment: (c["plafond_paiement"] as? Double) ?? 0, perMonth: (c["plafond_mois"] as? Double) ?? 0,
+                                 left: (c["reste_mois"] as? Double) ?? 0, rule: c["regle"] as? String ?? "automatique",
+                                 domains: c["domaines"] as? [String] ?? [])
+                    }
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.cardsReading = false
+                if let parsed { self.cards = parsed; self.cardsState = parsed.isEmpty ? t("cards_none") : nil }
+                else { self.cardsState = t("cards_unreachable") }
             }
         }
     }

@@ -36,11 +36,12 @@ enum ClaudeConnect {
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let servers = obj["mcpServers"] as? [String: Any] {
             st.desktopDeclared = servers["sesame"] != nil
+            // Un redémarrage n'est utile que si l'entrée « sesame » elle-même a changé depuis le lancement de Claude :
+            // Claude réécrit souvent le fichier pour d'autres raisons, et le bandeau ne partait jamais.
             if st.desktopDeclared, let running = runningClaudeDesktop(),
-               let attrs = try? FileManager.default.attributesOfItem(atPath: cfgPath),
-               let cfgMTime = attrs[.modificationDate] as? Date,
                let started = processStartDate(pid: running.processIdentifier),
-               cfgMTime > started {
+               let changed = entryChangedAt(servers["sesame"]),
+               changed > started {
                 st.desktopNeedsRestart = true
             }
         }
@@ -51,6 +52,20 @@ enum ClaudeConnect {
             st.codeDeclared = r.status == 0 && r.output.contains("sesame")
         }
         return st
+    }
+
+    /// Date à laquelle l'entrée « sesame » de la configuration a pris sa valeur actuelle. Première observation :
+    /// la date d'installation par l'app si elle existe, sinon « très ancienne » (aucun bandeau).
+    private static func entryChangedAt(_ entry: Any?) -> Date? {
+        guard let entry, JSONSerialization.isValidJSONObject(entry),
+              let d = try? JSONSerialization.data(withJSONObject: entry, options: [.sortedKeys]) else { return nil }
+        let h = String(data: d, encoding: .utf8) ?? ""
+        let u = UserDefaults.standard
+        if u.string(forKey: "claudeEntryHash") != h {
+            let at = u.string(forKey: "claudeEntryHash") == nil ? (u.object(forKey: "claudeInstalledAt") as? Date ?? .distantPast) : Date()
+            u.set(h, forKey: "claudeEntryHash"); u.set(at, forKey: "claudeEntryChangedAt")
+        }
+        return u.object(forKey: "claudeEntryChangedAt") as? Date
     }
 
     private static func desktopAppPath() -> String? {
@@ -86,6 +101,15 @@ enum ClaudeConnect {
     /// .dmg), sinon la commande `sesame` de l'utilisateur (npm link / alias posés par install.sh), sinon le
     /// dépôt de développement trouvé par ChromeExtension.repoRoot().
     static func installAll() -> (ok: Bool, output: String) {
+        let r = installAllRaw()
+        if r.ok {
+            UserDefaults.standard.removeObject(forKey: "claudeEntryHash")
+            UserDefaults.standard.set(Date(), forKey: "claudeInstalledAt")
+        }
+        return r
+    }
+
+    private static func installAllRaw() -> (ok: Bool, output: String) {
         if let launcher = bundleLauncherPath() {
             let r = shellFull("\"\(launcher)\" install all")
             return (r.status == 0, r.output)

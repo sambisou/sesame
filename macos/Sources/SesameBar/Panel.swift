@@ -19,29 +19,56 @@ struct Panel: View {
     @State private var editProvider = "google"
     @State private var editAccount = ""
 
+    private enum Tab: Hashable { case sites, cards, activity }
+    @State private var tab: Tab = .sites
+    @State private var restartDismissed = false
+
+    private var showDiag: Bool {
+        guard store.claudeStatusChecked && store.claudeStatus.anyInstalled && !store.claudeStatus.connected else { return false }
+        return !(store.claudeStatus.needsRestartOnly && restartDismissed)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Rectangle().fill(Palette.seed).frame(height: 3)
             header
             Divider().overlay(Palette.line)
-            ScrollView {
+            // Ce qui demande une réponse reste visible quel que soit l'onglet.
+            if store.keychainWaiting != nil || !store.asks.isEmpty || showDiag {
                 VStack(spacing: 0) {
                     if let w = store.keychainWaiting { keychainWaitingRow(w) }
                     if !store.asks.isEmpty {
                         sectionTitle(t("panel_asks"), trailing: "\(store.asks.count)")
                         ForEach(store.asks) { a in askRow(a) }
                     }
-                    if store.claudeStatusChecked && store.claudeStatus.anyInstalled && !store.claudeStatus.connected { claudeDiagnosticRow }
-                    sectionTitle("Sites", trailing: "\(store.sites.count)")
-                    if store.sites.isEmpty { emptyLine(t("panel_no_sites")) }
-                    ForEach(store.sites) { s in siteRow(s) }
-                    if !store.sitesToMigrate.isEmpty { migrationRow }
-                    addBlock
-                    sectionTitle(t("panel_browser"), trailing: "")
-                    extensionRow
-                    sectionTitle(t("panel_log"), trailing: t("panel_log_trailing", "\(min(visibleEvents.count, 8))"))
-                    if visibleEvents.isEmpty { emptyLine(t("panel_log_empty")) }
-                    ForEach(visibleEvents.prefix(8)) { e in eventRow(e) }
+                    if showDiag { claudeDiagnosticRow }
+                }
+                Divider().overlay(Palette.line)
+            }
+            Picker("", selection: $tab) {
+                Text(t("tab_sites") + " \(store.sites.count)").tag(Tab.sites)
+                Text(t("tab_cards")).tag(Tab.cards)
+                Text(t("tab_activity")).tag(Tab.activity)
+            }
+            .pickerStyle(.segmented).labelsHidden().controlSize(.small)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            if tab == .sites { addBlock }   // en haut : plus besoin de descendre toute la liste
+            ScrollView {
+                VStack(spacing: 0) {
+                    switch tab {
+                    case .sites:
+                        if store.sites.isEmpty { emptyLine(t("panel_no_sites")) }
+                        ForEach(store.sites) { s in siteRow(s) }
+                        if !store.sitesToMigrate.isEmpty { migrationRow }
+                    case .cards:
+                        cardsList
+                    case .activity:
+                        sectionTitle(t("panel_browser"), trailing: "")
+                        extensionRow
+                        sectionTitle(t("panel_log"), trailing: t("panel_log_trailing", "\(min(visibleEvents.count, 8))"))
+                        if visibleEvents.isEmpty { emptyLine(t("panel_log_empty")) }
+                        ForEach(visibleEvents.prefix(8)) { e in eventRow(e) }
+                    }
                 }
                 .padding(.bottom, 6)
             }
@@ -51,6 +78,7 @@ struct Panel: View {
         }
         .frame(width: 372)
         .background(Color(nsColor: .windowBackgroundColor))
+        .onChange(of: tab) { _, new in if new == .cards { store.refreshCards() } }
     }
 
     /// Le journal du panneau ne montre que ce qui concerne l'utilisateur : pas les démarrages techniques du serveur.
@@ -58,18 +86,53 @@ struct Panel: View {
         store.events.filter { !["server_start", "http_start", "chrome_start"].contains($0.action) }
     }
 
+    /// Hauteur de la zone qui défile : une liste longue défile au lieu d'allonger le panneau.
     private var listHeight: CGFloat {
-        let showDiag = store.claudeStatusChecked && store.claudeStatus.anyInstalled && !store.claudeStatus.connected
-        var rows: CGFloat = 40 + 70
-        rows += CGFloat(store.sites.count) * 58 + CGFloat(store.sites.filter { $0.authProvider != nil }.count) * 20
-        rows += confirmRemove == nil ? 0 : 34
-        rows += CGFloat(min(visibleEvents.count, 8)) * 24
-        rows += store.extensionStatus.level == 3 ? 56 : 84
-        rows += store.sitesToMigrate.isEmpty ? 0 : (store.migrationReport == nil ? 62 : 80)
-        rows += showDiag ? 34 : 0
-        rows += store.asks.isEmpty ? 0 : 30 + CGFloat(store.asks.count) * 46
-        rows += store.keychainWaiting == nil ? 0 : 58
-        return min(max(rows, 180), 620)
+        switch tab {
+        case .sites:
+            var rows: CGFloat = 20 + CGFloat(store.sites.count) * 58 + CGFloat(store.sites.filter { $0.authProvider != nil }.count) * 20
+            rows += confirmRemove == nil ? 0 : 34
+            rows += store.sitesToMigrate.isEmpty ? 0 : (store.migrationReport == nil ? 62 : 80)
+            return min(max(rows, 120), 440)
+        case .cards:
+            return min(max(70 + CGFloat(store.cards.count) * 84, 140), 440)
+        case .activity:
+            return min(130 + CGFloat(min(visibleEvents.count, 8)) * 24 + (store.extensionStatus.level == 3 ? 0 : 28), 440)
+        }
+    }
+
+    // MARK: cartes
+
+    private var cardsList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(t("cards_intro")).font(.system(size: 10.5)).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 14).padding(.vertical, 6)
+            if let m = store.cardsState { emptyLine(m) }
+            ForEach(store.cards) { c in
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "creditcard").font(.system(size: 11)).foregroundStyle(Palette.seed)
+                        Text(c.id).font(.system(size: 12.5, weight: .semibold))
+                        Text(c.label).font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(1)
+                        Spacer()
+                        Text(c.rule == "valider" ? t("cards_rule_ask") : t("cards_rule_auto")).font(.system(size: 10.5)).foregroundStyle(Palette.muted)
+                    }
+                    Text(t("cards_limits", euro(c.perPayment), euro(c.perMonth), euro(c.left)))
+                        .font(.system(size: 11)).foregroundStyle(Palette.muted)
+                    if !c.domains.isEmpty {
+                        Text(c.domains.joined(separator: ", ")).font(.system(size: 10.5)).foregroundStyle(Palette.muted).lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 7)
+            }
+            Button(t("cards_refresh")) { store.refreshCards() }.controlSize(.mini)
+                .padding(.horizontal, 14).padding(.vertical, 6)
+        }
+    }
+
+    private func euro(_ v: Double) -> String {
+        let f = NumberFormatter(); f.numberStyle = .currency; f.currencyCode = "EUR"; f.maximumFractionDigits = v == v.rounded() ? 0 : 2
+        return f.string(from: NSNumber(value: v)) ?? "\(v) €"
     }
 
     // MARK: en-tête
@@ -145,6 +208,7 @@ struct Panel: View {
             Text(store.claudeStatus.needsRestartOnly ? t("diag_restart_needed") : t("diag_not_connected"))
                 .font(.system(size: 11)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             Spacer()
+            if store.claudeStatus.needsRestartOnly { Button(t("restart_later")) { restartDismissed = true }.controlSize(.mini).buttonStyle(.plain).foregroundStyle(Palette.muted) }
             if claudeFixing {
                 ProgressView().controlSize(.mini)
             } else {

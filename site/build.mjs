@@ -198,7 +198,7 @@ for (const lang of LANGS) {
 
 fs.writeFileSync(
   path.join(DIST_DIR, "_headers"),
-  "/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=()\n"
+  "/*\n  Strict-Transport-Security: max-age=31536000\n  X-Content-Type-Options: nosniff\n  X-Frame-Options: DENY\n  Content-Security-Policy: frame-ancestors 'none'; object-src 'none'; base-uri 'self'; upgrade-insecure-requests\n  Referrer-Policy: strict-origin-when-cross-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=()\n"
 );
 
 console.log(`\n${builtPages} page(s) construite(s) (${availableCodes.join(", ")}), ${builtPrivacy} page(s) de confidentialité.`);
